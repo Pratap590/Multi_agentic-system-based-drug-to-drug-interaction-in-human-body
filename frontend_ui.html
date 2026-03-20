@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clinical AI Assistant</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: #eef2ff;
+      min-height: 100vh;
+      color: #0f172a;
+    }
+    header {
+      background: white;
+      padding: 24px;
+      border-radius: 16px;
+      margin: 24px auto 16px;
+      max-width: 1200px;
+      box-shadow: 0 16px 40px rgba(15,23,42,0.1);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { font-size: 28px; }
+    .btn {
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .metrics-grid {
+      max-width: 1200px;
+      margin: 0 auto 16px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+    }
+    .metric-card {
+      background: white;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 10px 24px rgba(15,23,42,0.08);
+    }
+    .metric-card .label { font-size: 13px; color: #64748b; margin-bottom: 4px; }
+    .metric-card .value { font-size: 26px; font-weight: 700; }
+    main {
+      max-width: 1200px;
+      margin: 0 auto 40px;
+      display: grid;
+      gap: 24px;
+      grid-template-columns: 1fr 1fr;
+    }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    section {
+      background: white;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 16px 40px rgba(15,23,42,0.08);
+    }
+    label { display: block; margin-top: 16px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #cbd5f5;
+      margin-top: 6px;
+      font-size: 15px;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    .inbox-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .inbox-card {
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    .badge {
+      display: inline-flex;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      margin-left: 6px;
+    }
+    .badge.pending { background: #ede9fe; color: #5b21b6; }
+    .badge.processing { background: #fef3c7; color: #92400e; }
+    .badge.completed { background: #dcfce7; color: #15803d; }
+    .badge.error { background: #fee2e2; color: #b91c1c; }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 12px;
+      border-radius: 10px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Clinical AI Assistant</h1>
+      <p style="color:#475569;">Real-time HIPAA-aware multi-agent processing</p>
+    </div>
+    <button class="btn" onclick="syncFromFhir()">Sync From FHIR</button>
+  </header>
+
+  <div class="metrics-grid" id="metricsGrid">
+    <div class="metric-card"><div class="label">Cases</div><div class="value" id="metricCases">0</div></div>
+    <div class="metric-card"><div class="label">Avg AI Time</div><div class="value" id="metricProcessing">0 ms</div></div>
+    <div class="metric-card"><div class="label">Baseline Manual</div><div class="value" id="metricManual">--</div></div>
+    <div class="metric-card"><div class="label">Time Saved</div><div class="value" id="metricSavings">--</div></div>
+    <div class="metric-card"><div class="label">Feedback</div><div class="value" id="metricFeedback">--</div></div>
+  </div>
+
+  <main>
+    <section>
+      <h2>Submit Clinical Message</h2>
+      <form id="messageForm">
+        <label>Patient ID
+          <input id="patientId" value="PT-10001" required />
+        </label>
+        <label>Message Type
+          <select id="messageType">
+            <option value="patient_message">Patient Message</option>
+            <option value="lab_result">Lab Result</option>
+            <option value="clinical_task">Clinical Task</option>
+          </select>
+        </label>
+        <label>Priority
+          <select id="priority">
+            <option value="routine">Routine</option>
+            <option value="urgent">Urgent</option>
+            <option value="administrative">Administrative</option>
+          </select>
+        </label>
+        <label>Message Content
+          <textarea id="content">Hi, I've noticed intermittent chest tightness with dizziness since last night...</textarea>
+        </label>
+        <button class="btn" id="submitBtn" style="margin-top:16px;">Process Message</button>
+        <div id="status" style="margin-top:8px;color:#64748b;"></div>
+      </form>
+
+      <h3 style="margin-top:24px;">In-Basket Queue</h3>
+      <div class="inbox-list" id="inboxList"></div>
+    </section>
+
+    <section>
+      <h2>Processing Output</h2>
+      <h4>Classification</h4>
+      <pre id="classification">Awaiting intake...</pre>
+      <h4>Summary</h4>
+      <pre id="summary">Awaiting summarizer...</pre>
+      <h4>Lab Summary</h4>
+      <pre id="labSummary">Lab summary appears for lab messages.</pre>
+      <h4>Lab Orders</h4>
+      <pre id="labOrders">No outstanding lab orders.</pre>
+      <h4>Recommendations</h4>
+      <pre id="recommendations">Decision agent output.</pre>
+      <h4>Draft Response</h4>
+      <pre id="draftResponse">Draft agent output.</pre>
+      <h4>Safety</h4>
+      <pre id="safety">Safety report.</pre>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE = 'http://localhost:8000/api/v1';
+    const form = document.getElementById('messageForm');
+    const statusEl = document.getElementById('status');
+    const btn = document.getElementById('submitBtn');
+    const inboxList = document.getElementById('inboxList');
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      btn.disabled = true;
+      statusEl.textContent = 'Processing...';
+      updatePlaceholders();
+      const payload = {
+        patient_id: document.getElementById('patientId').value,
+        message_type: document.getElementById('messageType').value,
+        priority: document.getElementById('priority').value,
+        content: document.getElementById('content').value,
+      };
+      try {
+        const res = await fetch(`${API_BASE}/process`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error('Processing failed');
+        const result = await res.json();
+        displayResults(result);
+        statusEl.textContent = `Completed in ${result.processing_time_ms.toFixed(0)} ms (audit ${result.audit_log_id})`;
+        refreshInbox();
+        refreshMetrics();
+      } catch (error) {
+        statusEl.textContent = error.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function updatePlaceholders() {
+      document.getElementById('classification').textContent = 'Running intake agent...';
+      document.getElementById('summary').textContent = 'Awaiting summarizer output...';
+      document.getElementById('labSummary').textContent = 'Lab summary will appear for lab messages.';
+      document.getElementById('labOrders').textContent = 'Checking order statuses...';
+      document.getElementById('recommendations').textContent = 'Decision agent working...';
+      document.getElementById('draftResponse').textContent = 'Draft agent preparing response...';
+      document.getElementById('safety').textContent = 'Safety agent validating...';
+    }
+
+    function displayResults(result) {
+      document.getElementById('classification').textContent = JSON.stringify(result.classification, null, 2);
+      document.getElementById('summary').textContent = result.summary || 'No summary generated';
+      document.getElementById('labSummary').textContent = result.lab_summary ? JSON.stringify(result.lab_summary, null, 2) : 'No lab summary generated.';
+      document.getElementById('labOrders').textContent =
+        result.lab_summary && result.lab_summary.order_statuses
+          ? result.lab_summary.order_statuses.map((order) => `${order.code || 'Order'} - ${order.status || 'unknown'}${order.priority ? ' (' + order.priority + ')' : ''}${order.action_needed ? ' :: ' + order.action_needed : ''}`).join('\n')
+          : 'No outstanding lab orders found.';
+      let recText = (result.recommendations || []).join('\n');
+      if (result.decision_evidence) {
+        recText += '\n\nEvidence:\n' + JSON.stringify(result.decision_evidence, null, 2);
+      }
+      document.getElementById('recommendations').textContent = recText || 'No recommendations generated';
+      document.getElementById('draftResponse').textContent = result.draft_response || 'No draft generated';
+      document.getElementById('safety').textContent = JSON.stringify(result.safety_check, null, 2);
+    }
+
+    async function refreshInbox() {
+      try {
+        const res = await fetch(`${API_BASE}/inbox`);
+        if (!res.ok) throw new Error('Inbox unavailable');
+        const data = await res.json();
+        renderInbox(data.items || []);
+      } catch (error) {
+        inboxList.innerHTML = `<div style="color:#b91c1c;">${error.message}</div>`;
+      }
+    }
+
+    function renderInbox(items) {
+      if (!items.length) {
+        inboxList.innerHTML = '<div style="color:#64748b;">No items in queue.</div>';
+        return;
+      }
+      inboxList.innerHTML = items.slice(0, 6).map((item) => {
+        const status = (item.status || 'pending').toLowerCase();
+        const priority = (item.priority || 'routine').toLowerCase();
+        const content = item.content || '';
+        return `
+          <div class="inbox-card">
+            <div style="font-weight:600;">${item.patient_id}
+              <span class="badge ${status}">${item.status}</span>
+              <span class="badge ${priority}">${item.priority}</span>
+            </div>
+            <div style="font-size:13px;color:#475569;">${item.message_type}</div>
+            <div style="margin-top:6px;">${content.substring(0, 140)}...</div>
+            <div style="font-size:12px;color:#94a3b8;">Updated ${new Date(item.updated_at).toLocaleString()}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn" onclick="logManualTime('${item.message_id}')">Manual Time</button>
+              <button class="btn" style="background:#0ea5e9" onclick="promptFeedback('${item.message_id}')">Feedback</button>
+              <button class="btn" style="background:#059669" onclick="sendDraft('${item.message_id}')">Send Draft</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function refreshMetrics() {
+      try {
+        const res = await fetch(`${API_BASE}/analytics/summary`);
+        if (!res.ok) throw new Error('Metrics unavailable');
+        const summary = await res.json();
+        document.getElementById('metricCases').textContent = summary.total_cases || 0;
+        document.getElementById('metricProcessing').textContent = summary.avg_processing_ms ? Math.round(summary.avg_processing_ms) + ' ms' : '--';
+        document.getElementById('metricManual').textContent = summary.avg_manual_ms ? Math.round(summary.avg_manual_ms) + ' ms' : '--';
+        document.getElementById('metricSavings').textContent = summary.avg_time_saved_percent ? summary.avg_time_saved_percent.toFixed(1) + '%' : '--';
+        document.getElementById('metricFeedback').textContent = summary.avg_feedback ? summary.avg_feedback.toFixed(2) : '--';
+      } catch (error) {
+        console.warn(error.message);
+      }
+    }
+
+    async function logManualTime(messageId) {
+      const requestId = prompt('Enter request ID for this case:');
+      if (!requestId) return;
+      const minutes = prompt('Manual follow-up time in minutes:');
+      if (!minutes) return;
+      const ms = parseFloat(minutes) * 60000;
+      await fetch(`${API_BASE}/analytics/${requestId}/manual-time`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manual_time_ms: ms }),
+      });
+      refreshMetrics();
+    }
+
+    async function promptFeedback(messageId) {
+      const requestId = prompt('Enter request ID for this case:');
+      if (!requestId) return;
+      const score = prompt('Feedback score (1-5):');
+      if (!score) return;
+      const note = prompt('Optional note');
+      await fetch(`${API_BASE}/analytics/${requestId}/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: parseInt(score, 10), note }),
+      });
+      refreshMetrics();
+    }
+
+    async function sendDraft(messageId) {
+      const custom = prompt('Override draft before sending? Leave blank for latest draft.');
+      const res = await fetch(`${API_BASE}/inbox/${messageId}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: custom || null }),
+      });
+      if (!res.ok) {
+        alert('Send failed');
+        return;
+      }
+      alert('Draft sent to FHIR');
+      refreshInbox();
+    }
+
+    async function syncFromFhir() {
+      const patientId = prompt('Patient ID to sync from FHIR:');
+      if (!patientId) return;
+      const res = await fetch(`${API_BASE}/inbox/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patient_id: patientId, message_type: 'lab_result', limit: 5 }),
+      });
+      if (!res.ok) {
+        alert('Sync failed');
+        return;
+      }
+      const data = await res.json();
+      alert(`Imported ${data.imported.length} items`);
+      refreshInbox();
+    }
+
+    refreshInbox();
+    refreshMetrics();
+    setInterval(refreshInbox, 15000);
+    setInterval(refreshMetrics, 30000);
+  </script>
+</body>
+</html>
